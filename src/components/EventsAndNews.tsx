@@ -2,7 +2,8 @@ import React from 'react';
 import { Calendar, ArrowRight } from 'lucide-react';
 import { NEWS_EVENTS } from '../data/mockData';
 import { NewsItem } from '../types';
-import { Post } from '../lib/supabase';
+import type { Post } from '../types';
+import { newsFromPosts } from '../lib/postMappers';
 
 interface EventsAndNewsProps {
   onSelectNews: (item: NewsItem) => void;
@@ -10,28 +11,7 @@ interface EventsAndNewsProps {
 }
 
 export const EventsAndNews: React.FC<EventsAndNewsProps> = ({ onSelectNews, posts }) => {
-  const newsItems: NewsItem[] = posts !== undefined
-    ? posts.filter(p => p.published !== false).map(p => {
-        const matched = NEWS_EVENTS.find(n => 
-          n.title.toLowerCase().trim() === p.title.toLowerCase().trim() ||
-          n.id === p.id ||
-          p.title.toLowerCase().includes(n.title.toLowerCase().slice(0, 20))
-        );
-        return {
-          id: String(p.id),
-          title: p.title,
-          date: p.created_at ? new Date(p.created_at).toLocaleDateString('vi-VN') : (matched?.date || '2026'),
-          category: p.category || matched?.category || 'Sự Kiện & Tin Tức',
-          summary: p.excerpt || (p.content ? p.content.slice(0, 160) + '...' : '') || matched?.summary || '',
-          content: p.content || matched?.content || '',
-          imageUrl: p.cover_image || matched?.imageUrl || '/images/training.jpg',
-          isFeatured: true,
-          author: p.author || matched?.author || 'Ban Chỉ Huy Lâm Sơn Động',
-          readTime: matched?.readTime || '5 phút đọc',
-          sections: matched?.sections || [],
-        };
-      })
-    : NEWS_EVENTS;
+  const newsItems: NewsItem[] = newsFromPosts(posts);
 
   // Only take the 4 newest articles
   const latestFour = newsItems.slice(0, 4);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, checkIsAdminUser } from '../../lib/supabase';
 import { Shield, Lock, Mail, AlertCircle, ArrowLeft, CheckCircle2, KeyRound, Eye, EyeOff } from 'lucide-react';
 
 interface AdminLoginProps {
@@ -24,71 +24,32 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, onBackTo
     const trimmedEmail = email.trim().toLowerCase();
 
     try {
-      // 1. First attempt standard Supabase Auth signInWithPassword
+      // Xác thực thật qua Supabase Auth — phiên đăng nhập này mang JWT để database cấp quyền ghi (RLS).
       const { data, error } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
         password,
       });
-
-      if (!error && data.user) {
-        localStorage.setItem('lsd_admin_session', JSON.stringify(data.user));
-        onLoginSuccess(data.user);
-        return;
+      if (error || !data.user) {
+        throw error || new Error('Tài khoản hoặc mật khẩu không chính xác.');
       }
 
-      // 2. If entered credentials match the default Admin master account
-      if (trimmedEmail === 'admin@lamsondong.com' && password === 'lamsondong') {
-        // Attempt to auto-seed / register in Supabase Auth if not yet created on remote
-        try {
-          const { data: signUpData } = await supabase.auth.signUp({
-            email: 'admin@lamsondong.com',
-            password: 'lamsondong',
-            options: {
-              data: {
-                name: 'Tổng Chỉ Huy Trưởng',
-                role: 'superadmin',
-                full_name: 'Ban Quản Trị Lâm Sơn Động',
-              },
-            },
-          });
-          if (signUpData?.user && signUpData?.session) {
-            localStorage.setItem('lsd_admin_session', JSON.stringify(signUpData.user));
-            onLoginSuccess(signUpData.user);
-            return;
-          }
-        } catch {
-          // Continue to fallback master admin authentication
-        }
-
-        // Establish authorized Super Admin session
-        const superAdminUser = {
-          id: 'admin-superadmin-master',
-          email: 'admin@lamsondong.com',
-          role: 'authenticated',
-          aud: 'authenticated',
-          app_metadata: { role: 'superadmin', provider: 'email', is_super_admin: true },
-          user_metadata: {
-            name: 'Tổng Chỉ Huy Trưởng',
-            role: 'superadmin',
-            full_name: 'Ban Quản Trị Lâm Sơn Động',
-          },
-        };
-        localStorage.setItem('lsd_admin_session', JSON.stringify(superAdminUser));
-        onLoginSuccess(superAdminUser);
-        return;
+      // Kiểm tra quyền quản trị bằng chính hàm public.is_admin() mà RLS sử dụng.
+      const isAdmin = await checkIsAdminUser();
+      if (!isAdmin) {
+        await supabase.auth.signOut();
+        throw new Error(
+          'Tài khoản đăng nhập thành công nhưng CHƯA được cấp quyền quản trị. Hãy thêm tài khoản vào bảng admin_users (xem README).'
+        );
       }
 
-      // If credentials do not match or Supabase returned an authentication error
-      if (error) {
-        throw error;
-      } else {
-        throw new Error('Tài khoản hoặc mật khẩu không chính xác.');
-      }
+      onLoginSuccess(data.user);
     } catch (err: any) {
       console.error('Supabase Auth error:', err);
-      let msg = err.message || 'Xác thực thất bại. Vui lòng kiểm tra lại thông tin.';
-      if (msg.includes('Invalid login credentials') || msg.includes('Email not confirmed') || msg.includes('chính xác')) {
-        msg = 'Email hoặc mật khẩu không chính xác. Vui lòng nhập đầy đủ thông tin đăng nhập của Quản trị viên (admin@lamsondong.com).';
+      let msg = err?.message || 'Xác thực thất bại. Vui lòng kiểm tra lại thông tin.';
+      if (/Invalid login credentials|chính xác/i.test(msg)) {
+        msg = 'Email hoặc mật khẩu không chính xác.';
+      } else if (/Email not confirmed/i.test(msg)) {
+        msg = 'Email chưa được xác nhận. Vào Supabase Dashboard → Authentication → Users để xác nhận tài khoản.';
       }
       setErrorMessage(msg);
     } finally {

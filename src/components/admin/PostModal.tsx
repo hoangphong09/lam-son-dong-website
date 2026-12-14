@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Post, generateSlug } from '../../lib/supabase';
-import { X, Save, RefreshCw, AlertCircle } from 'lucide-react';
+import type { PostSection, PostType } from '../../types';
+import { X, Save, RefreshCw, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { PostImageUploader } from './PostImageUploader';
 
 interface PostModalProps {
@@ -10,14 +11,24 @@ interface PostModalProps {
   postToEdit?: Post | null;
 }
 
-const CATEGORY_PRESETS = [
+const NEWS_CATEGORY_PRESETS = [
   'Tin tức & Sự kiện',
+  'Hoạt động nội bộ',
   'Huấn luyện & Đào tạo',
   'Cộng Đồng & Thiện Nguyện',
   'Hợp tác đối tác',
-  'Cảnh báo An ninh',
   'An ninh công nghệ 4.0',
 ];
+
+const RESEARCH_CATEGORY_PRESETS = [
+  'Nghiên cứu & Báo cáo',
+  'Cẩm nang PCCC',
+  'Cảnh báo An ninh',
+  'Cẩm nang An ninh',
+  'An ninh công nghệ 4.0',
+];
+
+const CATEGORY_PRESETS = NEWS_CATEGORY_PRESETS;
 
 export const PostModal: React.FC<PostModalProps> = ({
   isOpen,
@@ -37,6 +48,18 @@ export const PostModal: React.FC<PostModalProps> = ({
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [autoSlug, setAutoSlug] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [postType, setPostType] = useState<PostType>('news');
+  const [readTime, setReadTime] = useState('5 phút đọc');
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [sections, setSections] = useState<PostSection[]>([]);
+
+  const categoryOptions = (() => {
+    const presets = postType === 'research' ? RESEARCH_CATEGORY_PRESETS : NEWS_CATEGORY_PRESETS;
+    return category && !presets.includes(category) ? [category, ...presets] : presets;
+  })();
+
+  const updateSection = (idx: number, patch: Partial<PostSection>) =>
+    setSections((prev) => prev.map((sec, i) => (i === idx ? { ...sec, ...patch } : sec)));
 
   useEffect(() => {
     setErrorMessage(null);
@@ -49,6 +72,10 @@ export const PostModal: React.FC<PostModalProps> = ({
       setContent(postToEdit.content || '');
       setPublished(postToEdit.published !== false);
       setAuthor(postToEdit.author || 'Ban Biên Tập Lâm Sơn Động');
+      setPostType(postToEdit.post_type === 'research' ? 'research' : 'news');
+      setReadTime(postToEdit.read_time || '5 phút đọc');
+      setIsFeatured(!!postToEdit.is_featured);
+      setSections(Array.isArray(postToEdit.sections) ? postToEdit.sections : []);
       setAutoSlug(false);
     } else {
       setTitle('');
@@ -59,6 +86,10 @@ export const PostModal: React.FC<PostModalProps> = ({
       setContent('');
       setPublished(true);
       setAuthor('Ban Biên Tập Lâm Sơn Động');
+      setPostType('news');
+      setReadTime('5 phút đọc');
+      setIsFeatured(false);
+      setSections([]);
       setAutoSlug(true);
     }
   }, [postToEdit, isOpen]);
@@ -91,6 +122,12 @@ export const PostModal: React.FC<PostModalProps> = ({
         content: content.trim(),
         published,
         author: author.trim() || 'Ban Biên Tập Lâm Sơn Động',
+        post_type: postType,
+        read_time: readTime.trim() || null,
+        is_featured: isFeatured,
+        sections: sections
+          .map((sec) => ({ heading: sec.heading.trim(), body: sec.body.trim() }))
+          .filter((sec) => sec.heading || sec.body),
       });
       onClose();
     } catch (err: any) {
@@ -151,6 +188,30 @@ export const PostModal: React.FC<PostModalProps> = ({
             />
           </div>
 
+          {/* Post type */}
+          <div className="grid grid-cols-2 gap-3">
+            {([
+              ['news', 'Tin tức & Sự kiện', 'Hiển thị ở mục "Sự Kiện & Tin Tức"'],
+              ['research', 'Thư viện / Cẩm nang', 'Hiển thị ở mục "Thư Viện - Nghiên Cứu"'],
+            ] as [PostType, string, string][]).map(([value, label, hint]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  setPostType(value);
+                  const presets = value === 'research' ? RESEARCH_CATEGORY_PRESETS : NEWS_CATEGORY_PRESETS;
+                  if (!presets.includes(category)) setCategory(presets[0]);
+                }}
+                className={`p-3 text-left border rounded-lg transition-all cursor-pointer ${
+                  postType === value ? 'border-amber-600 bg-amber-50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <span className="block text-xs sm:text-sm font-bold text-slate-900">{label}</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">{hint}</span>
+              </button>
+            ))}
+          </div>
+
           {/* Slug & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
             <div>
@@ -189,7 +250,7 @@ export const PostModal: React.FC<PostModalProps> = ({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:border-amber-600 focus:bg-white text-slate-900 text-xs sm:text-sm font-mono focus:outline-hidden transition-all rounded-lg cursor-pointer"
               >
-                {CATEGORY_PRESETS.map((cat) => (
+                {categoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -232,6 +293,81 @@ export const PostModal: React.FC<PostModalProps> = ({
               placeholder="Nhập nội dung chi tiết bài viết, các bước thực hiện, diễn biến sự kiện, tuyên bố của lãnh đạo..."
               className="w-full p-4 bg-slate-50 border border-slate-300 focus:border-amber-600 focus:bg-white text-slate-900 text-xs sm:text-sm font-normal leading-relaxed focus:outline-hidden transition-all placeholder:text-slate-400 rounded-lg"
             />
+          </div>
+
+          {/* Sections */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs sm:text-sm font-mono uppercase tracking-wider text-slate-800 font-bold">
+                Các mục nội dung (tùy chọn)
+              </label>
+              <button
+                type="button"
+                onClick={() => setSections((prev) => [...prev, { heading: `${prev.length + 1}. `, body: '' }])}
+                className="text-xs font-mono text-amber-700 hover:underline flex items-center gap-1.5 font-bold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm mục
+              </button>
+            </div>
+            {sections.length === 0 && (
+              <p className="text-[11px] text-slate-500">
+                Chia bài thành các mục có tiêu đề (giống các bài mẫu trên website). Để trống nếu chỉ dùng phần nội dung chính.
+              </p>
+            )}
+            {sections.map((sec, idx) => (
+              <div key={idx} className="p-3 border border-slate-200 rounded-lg bg-slate-50 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={sec.heading}
+                    onChange={(e) => updateSection(idx, { heading: e.target.value })}
+                    placeholder="Tiêu đề mục, ví dụ: 1. Quy trình phản ứng nhanh"
+                    className="flex-1 px-3 py-2 bg-white border border-slate-300 focus:border-amber-600 text-xs sm:text-sm font-semibold focus:outline-hidden rounded-md"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSections((prev) => prev.filter((_, i) => i !== idx))}
+                    aria-label="Xóa mục"
+                    className="px-2.5 border border-slate-200 bg-white hover:bg-red-50 hover:border-red-300 text-slate-500 hover:text-red-700 rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <textarea
+                  rows={4}
+                  value={sec.body}
+                  onChange={(e) => updateSection(idx, { body: e.target.value })}
+                  placeholder="Nội dung mục..."
+                  className="w-full p-3 bg-white border border-slate-300 focus:border-amber-600 text-xs sm:text-sm leading-relaxed focus:outline-hidden rounded-md"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Read time & featured */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+            <div>
+              <label className="block text-xs sm:text-sm font-mono uppercase tracking-wider text-slate-800 font-bold mb-2">
+                Thời gian đọc
+              </label>
+              <input
+                type="text"
+                value={readTime}
+                onChange={(e) => setReadTime(e.target.value)}
+                placeholder="5 phút đọc"
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-300 focus:border-amber-600 focus:bg-white text-slate-900 text-xs sm:text-sm font-mono focus:outline-hidden rounded-lg"
+              />
+            </div>
+            <label className="flex items-center gap-3 pt-2 sm:pt-8 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isFeatured}
+                onChange={(e) => setIsFeatured(e.target.checked)}
+                className="w-4 h-4 accent-amber-600"
+              />
+              <span className="text-xs sm:text-sm font-mono font-bold text-slate-800">Đánh dấu bài nổi bật</span>
+            </label>
           </div>
 
           {/* Author & Publish Status */}
