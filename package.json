@@ -9,9 +9,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "db:seed:generate": "tsx scripts/generate-seed.ts",
     "admin:create": "tsx scripts/create-admin.ts",
-    "bot": "tsx bot/run.ts"
+    "publish:due": "tsx scripts/publish-due.ts",
+    "content:build": "tsx scripts/generate-seed.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

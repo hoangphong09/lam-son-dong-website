@@ -1,14 +1,15 @@
 /**
  * Sinh supabase/seed.sql từ dữ liệu đang hiển thị trên FE (src/data/*).
- * Chạy: npm run db:seed:generate
+ * Chạy: npm run content:build
  *
  * Seed được viết để chạy lại an toàn:
  *  - posts: thêm bài chưa có (theo slug); bài đã có thì chỉ điền các trường còn trống
  *    (sections, read_time, post_type) — không ghi đè nội dung admin đã sửa.
- *  - stats / breaking_news / bot_topics: chỉ seed khi bảng đang trống.
+ *  - stats / breaking_news: chỉ seed khi bảng đang trống.
  *  - các bảng còn lại: ON CONFLICT DO NOTHING.
+ *  - content/articles/*.md: bài viết theo lịch đăng tự động (bài 1 đăng ngay, các bài sau cách nhau vài ngày).
  */
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -24,10 +25,74 @@ import {
   INITIAL_RECRUITMENT_POSITIONS,
   generateSlug,
 } from '../src/data/cmsDefaults';
-import { DEFAULT_BOT_TOPICS } from '../bot/defaultTopics';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(__dirname, '../supabase/seed.sql');
+const ARTICLES_DIR = resolve(__dirname, '../content/articles');
+
+/** Khoảng cách giữa 2 bài trong lịch đăng (ngày) và giờ đăng (giờ Việt Nam). */
+const SCHEDULE_EVERY_DAYS = 3;
+const SCHEDULE_HOUR_VN = 8;
+
+interface Article {
+  file: string;
+  title: string;
+  slug: string;
+  category: string;
+  type: 'news' | 'research';
+  excerpt: string;
+  read_time: string;
+  tags: string[];
+  cover: string;
+  author: string;
+  /** Số ngày tính từ lúc chạy seed; 0 = đăng ngay */
+  day: number;
+  content: string;
+  sections: { heading: string; body: string }[];
+}
+
+/**
+ * Đọc content/articles/*.md
+ * Định dạng: front-matter (key: value) giữa hai dòng '---', sau đó phần mở bài,
+ * mỗi mục bắt đầu bằng dòng '## Tiêu đề mục'.
+ */
+function loadArticles(): Article[] {
+  const files = readdirSync(ARTICLES_DIR).filter((f) => f.endsWith('.md')).sort();
+  return files.map((file, index) => {
+    const raw = readFileSync(resolve(ARTICLES_DIR, file), 'utf8').replace(/\r\n/g, '\n');
+    const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+    if (!m) throw new Error(`${file}: thiếu front-matter`);
+    const meta: Record<string, string> = {};
+    for (const line of m[1].split('\n')) {
+      const i = line.indexOf(':');
+      if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    const [intro, ...parts] = m[2].split(/^## /m);
+    const sections = parts.map((part) => {
+      const nl = part.indexOf('\n');
+      return { heading: part.slice(0, nl).trim(), body: part.slice(nl + 1).trim() };
+    });
+    for (const key of ['title', 'category', 'excerpt']) {
+      if (!meta[key]) throw new Error(`${file}: thiếu "${key}"`);
+    }
+    if (!intro.trim() || sections.length === 0) throw new Error(`${file}: cần phần mở bài và ít nhất 1 mục "## "`);
+    return {
+      file,
+      title: meta.title,
+      slug: meta.slug || generateSlug(meta.title),
+      category: meta.category,
+      type: meta.type === 'news' ? 'news' : 'research',
+      excerpt: meta.excerpt,
+      read_time: meta.read_time || '5 phút đọc',
+      tags: (meta.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
+      cover: meta.cover || '/images/training.jpg',
+      author: meta.author || 'Ban Biên Tập Lâm Sơn Động',
+      day: meta.day !== undefined ? Number(meta.day) : index * SCHEDULE_EVERY_DAYS,
+      content: intro.trim(),
+      sections,
+    };
+  });
+}
 
 type Val = string | number | boolean | null | undefined | string[] | object;
 
@@ -159,18 +224,31 @@ ${rows(INITIAL_RECRUITMENT_POSITIONS.map((p) => [
 ON CONFLICT (slug) DO NOTHING;
 `);
 
-// ---------- BOT TOPICS ----------
-out.push(`-- 8. HÀNG ĐỢI CHỦ ĐỀ CHO BOT (chỉ seed khi bảng trống)
-INSERT INTO public.bot_topics (topic, post_type, category, keywords, priority)
-SELECT * FROM (VALUES
-${rows(DEFAULT_BOT_TOPICS.map((t) => [q(t.topic), q(t.post_type), q(t.category), q(t.keywords), q(t.priority ?? 0)]))}
-) AS v(topic, post_type, category, keywords, priority)
-WHERE NOT EXISTS (SELECT 1 FROM public.bot_topics);
+// ---------- BÀI VIẾT THEO LỊCH ĐĂNG ----------
+const articles = loadArticles();
+const articleRows = articles.map((a) => {
+  // day 0: đăng ngay. day N: hẹn N ngày sau lúc 08:00 giờ Việt Nam (tính từ thời điểm chạy seed)
+  const when =
+    a.day <= 0
+      ? 'NOW()'
+      : `((date_trunc('day', NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh') + INTERVAL '${a.day} days' + INTERVAL '${SCHEDULE_HOUR_VN} hours') AT TIME ZONE 'Asia/Ho_Chi_Minh')`;
+  return [
+    q(a.title), q(a.slug), q(a.content), q(a.excerpt), q(a.cover), q(a.category), q(a.type), qj(a.sections),
+    q(a.read_time), q(a.tags), 'false', a.day <= 0 ? 'true' : 'false', a.day <= 0 ? 'NOW()' : 'NULL',
+    a.day <= 0 ? 'NULL' : when, q(a.author), q('bot'), q(a.title), q(a.excerpt.slice(0, 160)),
+  ];
+});
+out.push(`-- 8. BÀI VIẾT TRONG LỊCH ĐĂNG TỰ ĐỘNG (content/articles/*.md — ${articles.length} bài)
+-- Bài đầu tiên đăng ngay, các bài sau tự xuất bản mỗi ${SCHEDULE_EVERY_DAYS} ngày lúc ${SCHEDULE_HOUR_VN}:00 (giờ VN).
+-- Bài đã có (trùng slug) được giữ nguyên, không bị đặt lại lịch.
+INSERT INTO public.posts (title, slug, content, excerpt, cover_image, category, post_type, sections, read_time, tags, is_featured, published, published_at, scheduled_at, author, source, seo_title, seo_description)
+VALUES
+${rows(articleRows)}
+ON CONFLICT (slug) DO NOTHING;
 
--- Đồng bộ lại sequence sau khi seed
 DO $$ BEGIN PERFORM setval(pg_get_serial_sequence('public.posts', 'id'), COALESCE((SELECT MAX(id) FROM public.posts), 0) + 1, false); END $$;
 `);
 
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, out.join('\n'));
-console.log(`Đã sinh ${OUT} (${postRows.length} bài viết).`);
+console.log(`Đã sinh ${OUT}: ${postRows.length} bài gốc của website + ${articles.length} bài trong lịch đăng.`);

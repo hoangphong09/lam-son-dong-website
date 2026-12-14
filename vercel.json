@@ -1,10 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
-    { "path": "/api/bot/run", "schedule": "0 1 * * *" }
+    { "path": "/api/cron/publish-posts", "schedule": "0 1 * * *" }
   ],
   "functions": {
-    "api/bot/run.ts": { "maxDuration": 300 }
+    "api/cron/publish-posts.ts": { "maxDuration": 30 }
   },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }

@@ -8,7 +8,7 @@
  * rồi thêm user vào bảng public.admin_users để có quyền ghi dữ liệu CMS.
  */
 import 'dotenv/config';
-import { createServiceClient } from '../bot/config';
+import { createServiceClient } from '../bot/publisher';
 
 async function main() {
   const [email, password, role = 'superadmin'] = process.argv.slice(2);

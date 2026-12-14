@@ -257,6 +257,8 @@ export interface Post {
   is_featured?: boolean;
   published?: boolean;
   published_at?: string | null;
+  /** Hẹn giờ đăng: bài nháp (published = false) sẽ tự xuất bản khi tới thời điểm này */
+  scheduled_at?: string | null;
   author?: string | null;
   source?: PostSource;
   seo_title?: string | null;
@@ -265,42 +267,12 @@ export interface Post {
   updated_at?: string;
 }
 
-export type BotTopicStatus = 'pending' | 'processing' | 'done' | 'failed' | 'skipped';
-
-export interface BotTopic {
+/** Một lần chạy lịch đăng bài (bảng publish_log). */
+export interface PublishLogEntry {
   id: number;
-  topic: string;
-  post_type: PostType;
-  category?: string | null;
-  keywords: string[];
-  notes?: string | null;
-  status: BotTopicStatus;
-  priority: number;
-  post_id?: number | null;
-  last_error?: string | null;
-  created_at?: string;
-  updated_at?: string;
-}
-
-export interface BotRun {
-  id: number;
-  status: 'running' | 'success' | 'failed' | 'skipped';
   trigger: 'cron' | 'manual' | 'cli';
-  topic_id?: number | null;
-  post_id?: number | null;
-  model?: string | null;
-  message?: string | null;
-  started_at: string;
-  finished_at?: string | null;
-}
-
-export interface BotSettings {
-  id: number;
-  enabled: boolean;
-  auto_publish: boolean;
-  posts_per_run: number;
-  default_author: string;
-  default_post_type: PostType;
-  tone?: string | null;
-  updated_at?: string;
+  published: number;
+  post_ids: number[];
+  titles: string[];
+  created_at: string;
 }

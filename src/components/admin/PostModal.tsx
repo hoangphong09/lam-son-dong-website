@@ -3,6 +3,7 @@ import { Post, generateSlug } from '../../lib/supabase';
 import type { PostSection, PostType } from '../../types';
 import { X, Save, RefreshCw, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { PostImageUploader } from './PostImageUploader';
+import { toLocalInput } from './ScheduleManager';
 
 interface PostModalProps {
   isOpen: boolean;
@@ -52,6 +53,7 @@ export const PostModal: React.FC<PostModalProps> = ({
   const [readTime, setReadTime] = useState('5 phút đọc');
   const [isFeatured, setIsFeatured] = useState(false);
   const [sections, setSections] = useState<PostSection[]>([]);
+  const [scheduledAt, setScheduledAt] = useState('');
 
   const categoryOptions = (() => {
     const presets = postType === 'research' ? RESEARCH_CATEGORY_PRESETS : NEWS_CATEGORY_PRESETS;
@@ -76,6 +78,7 @@ export const PostModal: React.FC<PostModalProps> = ({
       setReadTime(postToEdit.read_time || '5 phút đọc');
       setIsFeatured(!!postToEdit.is_featured);
       setSections(Array.isArray(postToEdit.sections) ? postToEdit.sections : []);
+      setScheduledAt(toLocalInput(postToEdit.scheduled_at));
       setAutoSlug(false);
     } else {
       setTitle('');
@@ -90,6 +93,7 @@ export const PostModal: React.FC<PostModalProps> = ({
       setReadTime('5 phút đọc');
       setIsFeatured(false);
       setSections([]);
+      setScheduledAt('');
       setAutoSlug(true);
     }
   }, [postToEdit, isOpen]);
@@ -123,6 +127,7 @@ export const PostModal: React.FC<PostModalProps> = ({
         published,
         author: author.trim() || 'Ban Biên Tập Lâm Sơn Động',
         post_type: postType,
+        scheduled_at: !published && scheduledAt ? new Date(scheduledAt).toISOString() : null,
         read_time: readTime.trim() || null,
         is_featured: isFeatured,
         sections: sections
@@ -397,12 +402,38 @@ export const PostModal: React.FC<PostModalProps> = ({
               <span className="text-xs sm:text-sm font-mono font-bold text-slate-800">
                 {published ? (
                   <span className="text-emerald-700">Xuất bản công khai</span>
+                ) : scheduledAt ? (
+                  <span className="text-blue-700">Hẹn giờ tự đăng</span>
                 ) : (
                   <span className="text-amber-800">Lưu bản nháp</span>
                 )}
               </span>
             </div>
           </div>
+
+          {!published && (
+            <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-lg">
+              <label className="block text-xs sm:text-sm font-mono uppercase tracking-wider text-slate-800 font-bold mb-2">
+                Hẹn giờ đăng (tùy chọn)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="datetime-local"
+                  value={scheduledAt}
+                  onChange={(e) => setScheduledAt(e.target.value)}
+                  className="px-3 py-2 bg-white border border-slate-300 focus:border-amber-600 text-xs sm:text-sm rounded-lg"
+                />
+                {scheduledAt && (
+                  <button type="button" onClick={() => setScheduledAt('')} className="text-xs text-slate-600 hover:underline cursor-pointer">
+                    Bỏ hẹn giờ
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600 mt-2">
+                Bài sẽ tự xuất bản khi tới thời điểm này. Để trống nếu chỉ muốn lưu nháp.
+              </p>
+            </div>
+          )}
 
           {/* Actions */}
           <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3.5">

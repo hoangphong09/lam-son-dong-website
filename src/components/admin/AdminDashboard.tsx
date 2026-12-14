@@ -48,7 +48,7 @@ import { StatModal } from './StatModal';
 import { QuoteOptionModal } from './QuoteOptionModal';
 import { BreakingNewsModal } from './BreakingNewsModal';
 import { RecruitmentPositionModal } from './RecruitmentPositionModal';
-import { BotManager } from './BotManager';
+import { ScheduleManager } from './ScheduleManager';
 import {
   Shield,
   FileText,
@@ -59,7 +59,7 @@ import {
   Plus,
   Search,
   RefreshCw,
-  Bot,
+  CalendarClock,
   Edit2,
   Trash2,
   ExternalLink,
@@ -115,7 +115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBreakingNewsUpdated,
 }) => {
   // Navigation tabs for business management
-  type AdminTab = 'quotes' | 'posts' | 'hero' | 'breaking-news' | 'stats' | 'quote-settings' | 'recruitment' | 'bot' | 'sql-setup';
+  type AdminTab = 'quotes' | 'posts' | 'hero' | 'breaking-news' | 'stats' | 'quote-settings' | 'recruitment' | 'schedule' | 'sql-setup';
 
   const getInitialTab = (): AdminTab => {
     const path = window.location.pathname;
@@ -125,7 +125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (path === '/admin/breaking-news' || hash === '#admin/breaking-news' || hash.includes('tab=breaking-news')) return 'breaking-news';
     if (path === '/admin/stats' || hash === '#admin/stats' || hash.includes('tab=stats')) return 'stats';
     if (path === '/admin/recruitment' || hash === '#admin/recruitment' || hash.includes('tab=recruitment')) return 'recruitment';
-    if (path === '/admin/bot' || hash === '#admin/bot' || hash.includes('tab=bot')) return 'bot';
+    if (path === '/admin/schedule' || hash === '#admin/schedule' || hash.includes('tab=schedule')) return 'schedule';
     if (path === '/admin/sql-setup' || hash === '#admin/sql-setup' || hash.includes('tab=sql-setup')) return 'sql-setup';
     if (path === '/admin/quote-settings' || path === '/admin/pricing' || hash.includes('tab=quote-settings') || hash.includes('tab=pricing')) return 'quote-settings';
     return 'quotes';
@@ -237,7 +237,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       else if (hash === '#admin/quote-settings' || hash === '#admin/quote-options' || hash === '#admin/pricing') setActiveTab('quote-settings');
       else if (hash === '#admin/recruitment') setActiveTab('recruitment');
       else if (hash === '#admin/sql-setup') setActiveTab('sql-setup');
-      else if (hash === '#admin/bot') setActiveTab('bot');
+      else if (hash === '#admin/schedule') setActiveTab('schedule');
       else if (hash === '#admin/breaking-news') setActiveTab('breaking-news');
       else if (hash === '#admin/posts') setActiveTab('posts');
       else if (hash === '#admin/hero') setActiveTab('hero');
@@ -974,17 +974,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </button>
 
-          {/* TAB: BOT TỰ ĐỘNG ĐĂNG BÀI */}
+          {/* TAB: LỊCH ĐĂNG BÀI TỰ ĐỘNG */}
           <button
-            onClick={() => switchTab('bot')}
+            onClick={() => switchTab('schedule')}
             className={`py-2 px-3.5 rounded-lg font-semibold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
-              activeTab === 'bot'
+              activeTab === 'schedule'
                 ? 'bg-amber-100/90 text-amber-950 border border-amber-300'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <Bot className="w-3.5 h-3.5 text-amber-700" />
-            <span>Bot Đăng Bài</span>
+            <CalendarClock className="w-3.5 h-3.5 text-amber-700" />
+            <span>Lịch Đăng Bài</span>
+            {posts.filter((p) => p.published === false && p.scheduled_at).length > 0 && (
+              <span className="text-[11px] text-slate-500 bg-slate-200/80 px-1.5 py-0.2 rounded-full font-normal">
+                {posts.filter((p) => p.published === false && p.scheduled_at).length} chờ đăng
+              </span>
+            )}
           </button>
 
           {/* TAB 8: PHÂN QUYỀN RLS & STORAGE SQL */}
@@ -2253,12 +2258,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <span className="bg-slate-900/80 text-white text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
                             {post.post_type === 'research' ? 'Thư viện' : 'Tin tức'}
                           </span>
-                          {post.source === 'bot' && (
-                            <span className="bg-indigo-600 text-white text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
-                              Bot
+                          {post.published === false && post.scheduled_at && (
+                            <span className="bg-blue-600 text-white text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
+                              Hẹn {new Date(post.scheduled_at).toLocaleDateString('vi-VN')}
                             </span>
                           )}
-                          {post.published === false && (
+                          {post.published === false && !post.scheduled_at && (
                             <span className="bg-amber-500 text-slate-950 text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
                               Nháp
                             </span>
@@ -2727,7 +2732,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* ========================================================= */}
         {/* TAB 8: PHÂN QUYỀN RLS & STORAGE SQL SETUP                  */}
         {/* ========================================================= */}
-        {activeTab === 'bot' && <BotManager onPostsChanged={loadPosts} />}
+        {activeTab === 'schedule' && (
+          <ScheduleManager
+            posts={posts}
+            onPostsChanged={loadPosts}
+            onEditPost={(post) => {
+              setEditingPost(post);
+              setIsPostModalOpen(true);
+            }}
+          />
+        )}
 
         {activeTab === 'sql-setup' && (
           <div className="space-y-6 animate-fadeIn">

@@ -20,6 +20,7 @@ import type {
   QuoteOption,
   BreakingNewsItem,
   Post,
+  PublishLogEntry,
   RecruitmentPosition,
   RecruitmentApplication,
 } from '../types';
@@ -173,7 +174,7 @@ export const INITIAL_POSTS: Post[] = NEWS_EVENTS.map((n, idx) => ({
 
 const POST_COLUMNS = [
   'title', 'slug', 'content', 'excerpt', 'cover_image', 'category', 'post_type', 'sections',
-  'read_time', 'tags', 'is_featured', 'published', 'author', 'source', 'seo_title', 'seo_description',
+  'read_time', 'tags', 'is_featured', 'published', 'scheduled_at', 'author', 'source', 'seo_title', 'seo_description',
 ] as const;
 
 function toPostPayload(post: Partial<Post>): Record<string, unknown> {
@@ -200,7 +201,11 @@ function normalizePost(row: any): Post {
  */
 export async function getPosts(): Promise<{ data: Post[]; error: string | null; fromFallback?: boolean }> {
   try {
-    const { data, error } = await supabase.from('posts').select('*').order('created_at', { ascending: false });
+    const { data, error } = await supabase
+      .from('posts')
+      .select('*')
+      .order('published_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false });
     if (!error && data) {
       const posts = data.map(normalizePost);
       writeCache(CACHE_KEYS.posts, posts);
@@ -243,6 +248,28 @@ export async function deletePost(id: string | number): Promise<{ success: boolea
   const { error } = await supabase.from('posts').delete().eq('id', idFilter(id));
   if (error) return { success: false, error: describeDbError(error) };
   return { success: true, error: null };
+}
+
+// ------------------------------------------------------------------------------
+// LỊCH ĐĂNG BÀI (bài hẹn giờ tự xuất bản — xem public.publish_scheduled_posts)
+// ------------------------------------------------------------------------------
+
+/** Xuất bản ngay mọi bài hẹn giờ đã đến hạn (admin). */
+export async function publishDuePostsNow(): Promise<{ data: { id: number; slug: string; title: string }[]; error: string | null }> {
+  const { data, error } = await supabase.rpc('publish_scheduled_posts', { p_trigger: 'manual' });
+  if (error) return { data: [], error: describeDbError(error) };
+  return { data: data || [], error: null };
+}
+
+/** Nhật ký các lần chạy lịch đăng gần đây (admin). */
+export async function getPublishLog(limit = 20): Promise<{ data: PublishLogEntry[]; error: string | null }> {
+  const { data, error } = await supabase
+    .from('publish_log')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) return { data: [], error: describeDbError(error) };
+  return { data: (data || []) as PublishLogEntry[], error: null };
 }
 
 // ==============================================================================
@@ -979,7 +1006,7 @@ export interface RealtimeSyncHandlers {
   onQuoteOptionsChange?: () => void;
   onRecruitmentPositionsChange?: () => void;
   onRecruitmentApplicationsChange?: () => void;
-  onBotChange?: () => void;
+  onPublishLogChange?: () => void;
 }
 
 /** Đăng ký nhận thay đổi realtime của một bảng. Trả về hàm hủy đăng ký. */
@@ -1007,7 +1034,7 @@ export function subscribeToRealtimeCMS(handlers: RealtimeSyncHandlers): () => vo
     ['onQuoteOptionsChange', 'quote_options'],
     ['onRecruitmentPositionsChange', 'recruitment_positions'],
     ['onRecruitmentApplicationsChange', 'recruitment_applications'],
-    ['onBotChange', 'bot_runs'],
+    ['onPublishLogChange', 'publish_log'],
   ];
   const unsubscribers = map
     .filter(([key]) => handlers[key])

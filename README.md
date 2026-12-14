@@ -1,6 +1,6 @@
 # Website Công ty Bảo vệ Lâm Sơn Động
 
-React + Vite (frontend) · Supabase (database, auth, storage, realtime) · Vercel (hosting, serverless function, cron) · Gemini (bot viết bài).
+React + Vite (frontend) · Supabase (database, auth, storage, realtime) · Vercel (hosting, cron dự phòng).
 
 ## Kiến trúc back-end
 
@@ -8,10 +8,10 @@ React + Vite (frontend) · Supabase (database, auth, storage, realtime) · Verce
 supabase/schema.sql      Toàn bộ bảng, RLS, trigger, storage, realtime (chạy lại an toàn, tự nâng cấp DB cũ)
 supabase/seed.sql        Dữ liệu khởi tạo, SINH TỰ ĐỘNG từ dữ liệu FE (npm run db:seed:generate)
 src/lib/supabase.ts      Lớp truy cập dữ liệu dùng chung cho website & trang admin
-src/lib/botApi.ts        API trang admin cho bot
-bot/                     Bot tự viết & đăng bài (dùng chung cho Vercel Function và dòng lệnh)
-api/bot/run.ts           Vercel Function: cron hằng ngày + nút "Chạy bot ngay" trong admin
-scripts/                 Sinh seed, tạo tài khoản admin
+content/articles/*.md    Bài viết soạn sẵn cho lịch đăng tự động (Markdown)
+bot/publisher.ts         Hàm xuất bản bài đến hạn (dùng chung cho Vercel Cron và dòng lệnh)
+api/cron/publish-posts.ts  Vercel Cron dự phòng (chính là pg_cron trong Supabase)
+scripts/                 Sinh seed từ dữ liệu FE + bài viết, tạo tài khoản admin, đăng bài đến hạn
 ```
 
 ### Các bảng
@@ -22,7 +22,7 @@ scripts/                 Sinh seed, tạo tài khoản admin
 | `hero_slides`, `case_studies`, `stats`, `breaking_news`, `quote_options`, `recruitment_positions` | Nội dung trang chủ | đọc | toàn quyền |
 | `quote_requests`, `recruitment_applications` | Báo giá & hồ sơ ứng tuyển từ form | chỉ gửi mới | toàn quyền |
 | `admin_users` | Danh sách tài khoản quản trị | — | đọc |
-| `bot_settings`, `bot_topics`, `bot_runs` | Cấu hình, hàng đợi chủ đề, nhật ký của bot | — | toàn quyền |
+| `publish_log` | Nhật ký các lần tự động xuất bản bài hẹn giờ | — | đọc |
 
 **Quyền quản trị**: chỉ tài khoản có trong `admin_users` (hoặc `app_metadata.role` là `admin` / `superadmin` / `editor`)
 mới ghi được dữ liệu. Người dùng đăng nhập thông thường không còn là admin.
@@ -48,32 +48,36 @@ mới ghi được dữ liệu. Người dùng đăng nhập thông thường kh
 
 3. **Biến môi trường trên Vercel** (Project → Settings → Environment Variables), xem `.env.example`:
    `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`,
-   `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, `CRON_SECRET` (chuỗi ngẫu nhiên ≥ 32 ký tự), tùy chọn `BOT_MODEL`.
+   `SUPABASE_SECRET_KEY`, `CRON_SECRET` (chuỗi ngẫu nhiên ≥ 32 ký tự).
 
-## Bot tự động đăng bài
+## Đăng bài tự động theo lịch ("bot" đăng bài)
 
-- Lịch: `vercel.json` → mỗi ngày 01:00 UTC (08:00 giờ Việt Nam) gọi `GET /api/bot/run`.
-- Mỗi lần chạy: lấy chủ đề ưu tiên cao nhất trong `bot_topics` → Gemini viết bài theo đúng cấu trúc bài trên website
-  (mở bài + các mục có tiêu đề) → kiểm tra chất lượng → đăng vào `posts` với `source = 'bot'`.
-  Hết chủ đề thì bot tự đề xuất chủ đề kiến thức mới không trùng bài đã có.
-- Quản lý trong trang admin → tab **Bot Đăng Bài**: bật/tắt, tự xuất bản hay lưu nháp để duyệt, số bài mỗi lần,
-  thêm chủ đề (kèm *ghi chú dữ kiện* cho tin tức thật), chạy ngay, xem lịch sử.
-- Bot bị cấm bịa sự kiện / số liệu / khách hàng của công ty; tin tức về công ty chỉ được viết từ ghi chú dữ kiện admin cung cấp.
+Không dùng AI hay API bên ngoài: bài viết được soạn sẵn trong `content/articles/` và nạp vào database dưới dạng
+**bài hẹn giờ** (`published = false`, `scheduled_at` = thời điểm đăng). Hàm SQL `public.publish_scheduled_posts()`
+xuất bản mọi bài đã đến hạn, được gọi bởi:
 
-Chạy từ máy cá nhân (cần `.env`):
+- **pg_cron** ngay trong Supabase, mỗi 15 phút (được bật tự động khi chạy `schema.sql`; nếu không bật được,
+  vào Dashboard → Database → Extensions → bật `pg_cron` rồi chạy lại `schema.sql`);
+- **Vercel Cron** dự phòng, 08:00 hằng ngày (`/api/cron/publish-posts`, cần `CRON_SECRET` và `SUPABASE_SECRET_KEY`);
+- nút **"Đăng bài đến hạn ngay"** trong trang admin → tab **Lịch Đăng Bài**.
 
-```bash
-npm run bot -- --dry-run      # xem trước bài, không lưu
-npm run bot                   # viết & đăng theo cấu hình
-npm run bot -- --topic 12     # viết ngay chủ đề #12
-npm run bot -- --fake         # không gọi AI, kiểm tra luồng database
-```
+Bộ 12 bài hiện có: bài đầu đăng ngay khi chạy seed, các bài sau tự đăng **mỗi 3 ngày lúc 08:00** (giờ VN).
+Trong tab *Lịch Đăng Bài* có thể đổi giờ, đăng ngay, hủy lịch hoặc mở bài để sửa. Khi soạn bài mới trong tab
+*Bài viết*, tắt "Xuất bản" và chọn "Hẹn giờ đăng" để đưa bài vào lịch.
+
+Thêm bài mới vào kho nội dung:
+
+1. Tạo file `content/articles/NN-ten-bai.md` theo cùng định dạng (front-matter + phần mở bài + các mục `## Tiêu đề`).
+   Có thể đặt `day: 5` để hẹn 5 ngày sau khi chạy seed (mặc định: thứ tự file × 3 ngày).
+2. `npm run content:build` để sinh lại `supabase/seed.sql`, rồi chạy file này trong SQL Editor
+   (bài đã có được giữ nguyên, chỉ bài mới được thêm vào lịch).
 
 ## Phát triển
 
 ```bash
 npm install
-npm run dev                # website (API /api/bot/run chỉ có khi chạy "vercel dev" hoặc trên Vercel)
+npm run dev                # website
 npm run lint               # kiểm tra TypeScript
-npm run db:seed:generate   # sinh lại supabase/seed.sql sau khi sửa dữ liệu mặc định trong src/data
+npm run content:build      # sinh lại supabase/seed.sql sau khi sửa src/data hoặc content/articles
+npm run publish:due        # xuất bản ngay các bài hẹn giờ đã đến hạn (cần .env)
 ```

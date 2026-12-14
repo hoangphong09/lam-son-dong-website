@@ -484,73 +484,97 @@ CREATE POLICY "recruitment_applications: admin toàn quyền" ON public.recruitm
   FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- ------------------------------------------------------------------------------
--- 11. BOT TỰ ĐỘNG ĐĂNG BÀI
+-- 11. LỊCH ĐĂNG BÀI TỰ ĐỘNG ("bot" đăng bài)
 -- ------------------------------------------------------------------------------
--- Cấu hình bot (luôn chỉ có 1 dòng, id = 1)
-CREATE TABLE IF NOT EXISTS public.bot_settings (
-  id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  enabled           BOOLEAN NOT NULL DEFAULT true,
-  auto_publish      BOOLEAN NOT NULL DEFAULT true,
-  posts_per_run     INTEGER NOT NULL DEFAULT 1 CHECK (posts_per_run BETWEEN 1 AND 5),
-  default_author    TEXT NOT NULL DEFAULT 'Ban Biên Tập Lâm Sơn Động',
-  default_post_type TEXT NOT NULL DEFAULT 'research' CHECK (default_post_type IN ('news', 'research')),
-  tone              TEXT DEFAULT 'Chuyên nghiệp, đáng tin cậy, dễ hiểu với chủ doanh nghiệp và ban quản lý tòa nhà',
-  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- Bài viết có published = false và scheduled_at = thời điểm hẹn đăng.
+-- Hàm publish_scheduled_posts() xuất bản mọi bài đã đến hạn; được gọi bởi pg_cron
+-- (mỗi 15 phút, ngay trong Supabase), Vercel Cron (dự phòng) hoặc nút "Đăng bài đến hạn" trong admin.
+
+-- Dọn các bảng của phiên bản bot dùng AI trước đây (không còn sử dụng)
+DROP TABLE IF EXISTS public.bot_runs CASCADE;
+DROP TABLE IF EXISTS public.bot_topics CASCADE;
+DROP TABLE IF EXISTS public.bot_settings CASCADE;
+
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS posts_scheduled_idx ON public.posts (scheduled_at) WHERE published = false;
+CREATE INDEX IF NOT EXISTS posts_published_at_idx ON public.posts (published_at DESC NULLS LAST);
+
+-- Nhật ký mỗi lần chạy lịch đăng
+CREATE TABLE IF NOT EXISTS public.publish_log (
+  id           BIGSERIAL PRIMARY KEY,
+  trigger      TEXT NOT NULL DEFAULT 'cron' CHECK (trigger IN ('cron', 'manual', 'cli')),
+  published    INTEGER NOT NULL DEFAULT 0,
+  post_ids     BIGINT[] NOT NULL DEFAULT '{}',
+  titles       TEXT[] NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-INSERT INTO public.bot_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+CREATE INDEX IF NOT EXISTS publish_log_created_idx ON public.publish_log (created_at DESC);
 
--- Hàng đợi chủ đề: admin thêm chủ đề (kèm ghi chú dữ kiện thật), bot lấy lần lượt để viết.
-CREATE TABLE IF NOT EXISTS public.bot_topics (
-  id          BIGSERIAL PRIMARY KEY,
-  topic       TEXT NOT NULL,
-  post_type   TEXT NOT NULL DEFAULT 'research' CHECK (post_type IN ('news', 'research')),
-  category    TEXT,
-  keywords    TEXT[] NOT NULL DEFAULT '{}',
-  notes       TEXT,
-  status      TEXT NOT NULL DEFAULT 'pending'
-              CHECK (status IN ('pending', 'processing', 'done', 'failed', 'skipped')),
-  priority    INTEGER NOT NULL DEFAULT 0,
-  post_id     BIGINT REFERENCES public.posts (id) ON DELETE SET NULL,
-  last_error  TEXT,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS bot_topics_queue_idx ON public.bot_topics (status, priority DESC, created_at);
+ALTER TABLE public.publish_log ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "publish_log: admin đọc" ON public.publish_log;
+CREATE POLICY "publish_log: admin đọc" ON public.publish_log
+  FOR SELECT USING (public.is_admin());
 
--- Nhật ký mỗi lần bot chạy
-CREATE TABLE IF NOT EXISTS public.bot_runs (
-  id          BIGSERIAL PRIMARY KEY,
-  status      TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'success', 'failed', 'skipped')),
-  trigger     TEXT NOT NULL DEFAULT 'cron' CHECK (trigger IN ('cron', 'manual', 'cli')),
-  topic_id    BIGINT REFERENCES public.bot_topics (id) ON DELETE SET NULL,
-  post_id     BIGINT REFERENCES public.posts (id) ON DELETE SET NULL,
-  model       TEXT,
-  message     TEXT,
-  metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
-  started_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  finished_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS bot_runs_started_idx ON public.bot_runs (started_at DESC);
+CREATE OR REPLACE FUNCTION public.publish_scheduled_posts(p_trigger TEXT DEFAULT 'manual')
+RETURNS TABLE (id BIGINT, slug TEXT, title TEXT)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_ids BIGINT[];
+  v_titles TEXT[];
+BEGIN
+  -- Chỉ admin, service role (Vercel Cron / script) hoặc pg_cron (chạy bằng user postgres)
+  IF NOT (
+    public.is_admin()
+    OR COALESCE(auth.role(), '') = 'service_role'
+    OR session_user IN ('postgres', 'supabase_admin')
+  ) THEN
+    RAISE EXCEPTION 'Không có quyền đăng bài theo lịch' USING ERRCODE = '42501';
+  END IF;
 
-DROP TRIGGER IF EXISTS bot_settings_updated_at ON public.bot_settings;
-CREATE TRIGGER bot_settings_updated_at BEFORE UPDATE ON public.bot_settings
-  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
-DROP TRIGGER IF EXISTS bot_topics_updated_at ON public.bot_topics;
-CREATE TRIGGER bot_topics_updated_at BEFORE UPDATE ON public.bot_topics
-  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+  WITH due AS (
+    SELECT p.id FROM public.posts p
+    WHERE p.published = false AND p.scheduled_at IS NOT NULL AND p.scheduled_at <= NOW()
+    ORDER BY p.scheduled_at
+    FOR UPDATE SKIP LOCKED
+  ), upd AS (
+    UPDATE public.posts p
+    SET published = true, published_at = p.scheduled_at
+    FROM due WHERE p.id = due.id
+    RETURNING p.id, p.title, p.scheduled_at
+  )
+  SELECT COALESCE(array_agg(upd.id ORDER BY upd.scheduled_at), '{}'),
+         COALESCE(array_agg(upd.title ORDER BY upd.scheduled_at), '{}')
+  INTO v_ids, v_titles FROM upd;
 
-ALTER TABLE public.bot_settings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.bot_topics ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.bot_runs ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "bot_settings: admin toàn quyền" ON public.bot_settings;
-DROP POLICY IF EXISTS "bot_topics: admin toàn quyền" ON public.bot_topics;
-DROP POLICY IF EXISTS "bot_runs: admin toàn quyền" ON public.bot_runs;
-CREATE POLICY "bot_settings: admin toàn quyền" ON public.bot_settings
-  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
-CREATE POLICY "bot_topics: admin toàn quyền" ON public.bot_topics
-  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
-CREATE POLICY "bot_runs: admin toàn quyền" ON public.bot_runs
-  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+  IF array_length(v_ids, 1) > 0 OR p_trigger <> 'cron' THEN
+    INSERT INTO public.publish_log (trigger, published, post_ids, titles)
+    VALUES (CASE WHEN p_trigger IN ('cron', 'manual', 'cli') THEN p_trigger ELSE 'manual' END,
+            COALESCE(array_length(v_ids, 1), 0), v_ids, v_titles);
+  END IF;
+
+  RETURN QUERY SELECT p.id, p.slug, p.title FROM public.posts p WHERE p.id = ANY (v_ids) ORDER BY p.published_at;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.publish_scheduled_posts(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.publish_scheduled_posts(TEXT) TO authenticated, service_role;
+
+-- Lịch chạy ngay trong database bằng pg_cron (mỗi 15 phút). Bỏ qua êm nếu project không hỗ trợ.
+DO $$
+BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Không bật được pg_cron (%). Lịch đăng sẽ dựa vào Vercel Cron / nút trong admin.', SQLERRM;
+  END;
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
+    PERFORM cron.schedule('lsd-publish-scheduled-posts', '*/15 * * * *',
+                          $cron$SELECT public.publish_scheduled_posts('cron')$cron$);
+  END IF;
+END $$;
 
 -- ------------------------------------------------------------------------------
 -- 12. QUYỀN TRUY CẬP BẢNG (RLS ở trên mới là lớp bảo vệ thực sự)
@@ -567,7 +591,7 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'posts', 'stats', 'breaking_news', 'quote_requests', 'quote_options',
-    'recruitment_positions', 'recruitment_applications', 'bot_topics', 'bot_runs'
+    'recruitment_positions', 'recruitment_applications', 'publish_log'
   ]
   LOOP
     EXECUTE format(
@@ -589,7 +613,7 @@ BEGIN
   END IF;
   FOREACH t IN ARRAY ARRAY[
     'posts', 'hero_slides', 'case_studies', 'stats', 'breaking_news', 'quote_requests',
-    'quote_options', 'recruitment_positions', 'recruitment_applications', 'bot_topics', 'bot_runs'
+    'quote_options', 'recruitment_positions', 'recruitment_applications', 'publish_log'
   ]
   LOOP
     IF NOT EXISTS (
