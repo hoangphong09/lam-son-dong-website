@@ -1,13 +1,17 @@
 import React from 'react';
 import { BookOpen, Calendar, ArrowRight, FileText } from 'lucide-react';
-import { RESEARCH_ARTICLES } from '../data/mockData';
-import { ResearchArticle } from '../types';
+import { ResearchArticle, Post } from '../types';
+import { researchFromPosts } from '../lib/postMappers';
 
 interface SecurityLibrarySectionProps {
   onSelectArticle: (article: ResearchArticle) => void;
+  posts?: Post[];
 }
 
-export const SecurityLibrarySection: React.FC<SecurityLibrarySectionProps> = ({ onSelectArticle }) => {
+export const SecurityLibrarySection: React.FC<SecurityLibrarySectionProps> = ({ onSelectArticle, posts }) => {
+  // Hiển thị 6 bài mới nhất (bài do admin / bot đăng sẽ tự xuất hiện ở đây)
+  const articles = researchFromPosts(posts).slice(0, 6);
+
   return (
     <section id="library-section" className="bg-white text-slate-900 py-16 sm:py-24 border-b border-slate-200 scroll-mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -23,7 +27,7 @@ export const SecurityLibrarySection: React.FC<SecurityLibrarySectionProps> = ({ 
 
         {/* 3 Columns Articles */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {RESEARCH_ARTICLES.map((art) => (
+          {articles.map((art) => (
             <div
               key={art.id}
               id={`library-card-${art.id}`}

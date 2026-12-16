@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
 import { Search, X, ArrowRight, BookOpen, Building2 } from 'lucide-react';
 import { FEATURED_SERVICES, RESEARCH_ARTICLES } from '../data/mockData';
+import type { ResearchArticle } from '../types';
 
 interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectService: (serviceId: string) => void;
+  articles?: ResearchArticle[];
 }
 
 export const SearchModal: React.FC<SearchModalProps> = ({ 
   isOpen, 
   onClose,
-  onSelectService
+  onSelectService,
+  articles = RESEARCH_ARTICLES,
 }) => {
   if (!isOpen) return null;
 
@@ -21,7 +24,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
     (s) => s.title.toLowerCase().includes(query.toLowerCase()) || s.summary.toLowerCase().includes(query.toLowerCase())
   );
 
-  const filteredArticles = RESEARCH_ARTICLES.filter(
+  const filteredArticles = articles.filter(
     (a) => a.title.toLowerCase().includes(query.toLowerCase()) || a.summary.toLowerCase().includes(query.toLowerCase())
   );
 

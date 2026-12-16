@@ -38,9 +38,9 @@ import {
   updateRecruitmentApplicationStatus,
   deleteRecruitmentApplication,
   subscribeToRealtimeCMS,
-  SUPABASE_SETUP_SQL,
   checkSupabaseHealth,
 } from '../../lib/supabase';
+import { SUPABASE_SETUP_SQL } from '../../lib/setupSql';
 import { HeroSlide, QuoteRequest, StatMetric, QuoteOption, QuoteOptionCategory, BreakingNewsItem } from '../../types';
 import { PostModal } from './PostModal';
 import { HeroSlideModal } from './HeroSlideModal';
@@ -48,6 +48,7 @@ import { StatModal } from './StatModal';
 import { QuoteOptionModal } from './QuoteOptionModal';
 import { BreakingNewsModal } from './BreakingNewsModal';
 import { RecruitmentPositionModal } from './RecruitmentPositionModal';
+import { ScheduleManager } from './ScheduleManager';
 import {
   Shield,
   FileText,
@@ -58,6 +59,7 @@ import {
   Plus,
   Search,
   RefreshCw,
+  CalendarClock,
   Edit2,
   Trash2,
   ExternalLink,
@@ -113,7 +115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBreakingNewsUpdated,
 }) => {
   // Navigation tabs for business management
-  type AdminTab = 'quotes' | 'posts' | 'hero' | 'breaking-news' | 'stats' | 'quote-settings' | 'recruitment' | 'sql-setup';
+  type AdminTab = 'quotes' | 'posts' | 'hero' | 'breaking-news' | 'stats' | 'quote-settings' | 'recruitment' | 'schedule' | 'sql-setup';
 
   const getInitialTab = (): AdminTab => {
     const path = window.location.pathname;
@@ -123,6 +125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (path === '/admin/breaking-news' || hash === '#admin/breaking-news' || hash.includes('tab=breaking-news')) return 'breaking-news';
     if (path === '/admin/stats' || hash === '#admin/stats' || hash.includes('tab=stats')) return 'stats';
     if (path === '/admin/recruitment' || hash === '#admin/recruitment' || hash.includes('tab=recruitment')) return 'recruitment';
+    if (path === '/admin/schedule' || hash === '#admin/schedule' || hash.includes('tab=schedule')) return 'schedule';
     if (path === '/admin/sql-setup' || hash === '#admin/sql-setup' || hash.includes('tab=sql-setup')) return 'sql-setup';
     if (path === '/admin/quote-settings' || path === '/admin/pricing' || hash.includes('tab=quote-settings') || hash.includes('tab=pricing')) return 'quote-settings';
     return 'quotes';
@@ -234,6 +237,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       else if (hash === '#admin/quote-settings' || hash === '#admin/quote-options' || hash === '#admin/pricing') setActiveTab('quote-settings');
       else if (hash === '#admin/recruitment') setActiveTab('recruitment');
       else if (hash === '#admin/sql-setup') setActiveTab('sql-setup');
+      else if (hash === '#admin/schedule') setActiveTab('schedule');
       else if (hash === '#admin/breaking-news') setActiveTab('breaking-news');
       else if (hash === '#admin/posts') setActiveTab('posts');
       else if (hash === '#admin/hero') setActiveTab('hero');
@@ -970,6 +974,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </button>
 
+          {/* TAB: LỊCH ĐĂNG BÀI TỰ ĐỘNG */}
+          <button
+            onClick={() => switchTab('schedule')}
+            className={`py-2 px-3.5 rounded-lg font-semibold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${
+              activeTab === 'schedule'
+                ? 'bg-amber-100/90 text-amber-950 border border-amber-300'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <CalendarClock className="w-3.5 h-3.5 text-amber-700" />
+            <span>Lịch Đăng Bài</span>
+            {posts.filter((p) => p.published === false && p.scheduled_at).length > 0 && (
+              <span className="text-[11px] text-slate-500 bg-slate-200/80 px-1.5 py-0.2 rounded-full font-normal">
+                {posts.filter((p) => p.published === false && p.scheduled_at).length} chờ đăng
+              </span>
+            )}
+          </button>
+
           {/* TAB 8: PHÂN QUYỀN RLS & STORAGE SQL */}
           <button
             onClick={() => switchTab('sql-setup')}
@@ -994,7 +1016,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex items-start sm:items-center gap-2.5 text-amber-950">
               <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
               <div>
-                <strong>Lưu ý đồng bộ:</strong> Cơ sở dữ liệu Supabase chưa tạo các bảng (như <code>breaking_news</code>, <code>posts</code>...). Hệ thống đang tự động lưu trữ dữ liệu bền vững vào bộ nhớ trình duyệt để không làm mất thông tin của bạn.
+                <strong>Database chưa sẵn sàng:</strong> Supabase chưa có đủ bảng / cột theo schema mới. Vào tab <em>RLS &amp; Storage SQL</em>, sao chép script và chạy trong Supabase SQL Editor. Khi chưa chạy, các thao tác lưu sẽ báo lỗi.
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -2232,11 +2254,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="absolute top-2.5 left-2.5 bg-white/90 backdrop-blur-xs text-amber-900 text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-amber-200">
                           {post.category || 'Tin tức'}
                         </div>
+                        <div className="absolute top-2.5 right-2.5 flex gap-1">
+                          <span className="bg-slate-900/80 text-white text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
+                            {post.post_type === 'research' ? 'Thư viện' : 'Tin tức'}
+                          </span>
+                          {post.published === false && post.scheduled_at && (
+                            <span className="bg-blue-600 text-white text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
+                              Hẹn {new Date(post.scheduled_at).toLocaleDateString('vi-VN')}
+                            </span>
+                          )}
+                          {post.published === false && !post.scheduled_at && (
+                            <span className="bg-amber-500 text-slate-950 text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded">
+                              Nháp
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="p-4 space-y-2">
                         <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
-                          <span>{post.date || new Date().toLocaleDateString('vi-VN')}</span>
+                          <span>
+                            {new Date(post.published_at || post.created_at || Date.now()).toLocaleDateString('vi-VN')}
+                          </span>
                           <span>•</span>
                           <span>{post.author || 'Ban Biên Tập'}</span>
                         </div>
@@ -2693,6 +2732,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* ========================================================= */}
         {/* TAB 8: PHÂN QUYỀN RLS & STORAGE SQL SETUP                  */}
         {/* ========================================================= */}
+        {activeTab === 'schedule' && (
+          <ScheduleManager
+            posts={posts}
+            onPostsChanged={loadPosts}
+            onEditPost={(post) => {
+              setEditingPost(post);
+              setIsPostModalOpen(true);
+            }}
+          />
+        )}
+
         {activeTab === 'sql-setup' && (
           <div className="space-y-6 animate-fadeIn">
             {/* Header Box */}
@@ -2746,7 +2796,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* SQL Code Box */}
             <div className="bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
               <div className="p-3.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs text-slate-400 font-mono">
-                <span>supabase-cms-setup.sql (PostgreSQL)</span>
+                <span>supabase/schema.sql + supabase/seed.sql (PostgreSQL)</span>
                 <span className="text-emerald-400">RLS Policies + Storage Buckets</span>
               </div>
               <textarea

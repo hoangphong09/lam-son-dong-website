@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 // In-memory stub for platform analytics in AI Studio
 const Analytics = () => null;
 import { Navbar } from './components/Navbar';
@@ -19,6 +19,7 @@ import { QuoteCalculatorModal } from './components/QuoteCalculatorModal';
 import { ServiceDetailModal } from './components/ServiceDetailModal';
 import { SolutionDetailModal } from './components/SolutionDetailModal';
 import { SearchModal } from './components/SearchModal';
+import { researchFromPosts } from './lib/postMappers';
 import { RecruitmentModal } from './components/RecruitmentModal';
 import { ArticleDetailModal } from './components/ArticleDetailModal';
 import { NewsDetailModal } from './components/NewsDetailModal';
@@ -26,12 +27,15 @@ import { FAQSection } from './components/FAQSection';
 import { AboutUsPage } from './components/AboutUsPage';
 import { RecruitmentPage } from './components/RecruitmentPage';
 import { ScrollReveal } from './components/ScrollReveal';
-import { AdminLogin } from './components/admin/AdminLogin';
-import { AdminDashboard } from './components/admin/AdminDashboard';
+// Trang quản trị tách bundle riêng: khách truy cập website không phải tải code admin.
+const AdminLogin = lazy(() => import('./components/admin/AdminLogin').then((m) => ({ default: m.AdminLogin })));
+const AdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
 
 import { FEATURED_SERVICES } from './data/mockData';
 import { ServiceItem, CaseStudy, ResearchArticle, NewsItem, Certification, HeroSlide, StatMetric, BreakingNewsItem } from './types';
-import { supabase, getPosts, getHeroSlides, getCaseStudies, getStats, getBreakingNews, subscribeToRealtimeCMS, Post, INITIAL_STATS } from './lib/supabase';
+import { supabase, checkIsAdminUser, getPosts, getHeroSlides, getCaseStudies, getStats, getBreakingNews, subscribeToRealtimeCMS, Post, INITIAL_STATS } from './lib/supabase';
 import { trackHotlineClick } from './lib/analytics';
 import { X, Calendar, User, Clock, PhoneCall, ArrowRight, ShieldCheck, Share2 } from 'lucide-react';
 
@@ -45,10 +49,9 @@ export default function App() {
     if (window.location.pathname === '/tuyen-dung' || window.location.hash === '#tuyen-dung') return 'recruitment';
     return 'home';
   });
-  const [adminUser, setAdminUser] = useState<any>(() => {
-    const saved = localStorage.getItem('lsd_admin_session');
-    return saved ? JSON.parse(saved) : null;
-  });
+  // Chỉ là phiên Supabase Auth thật đã được DB xác nhận quyền admin (public.is_admin()).
+  const [adminUser, setAdminUser] = useState<any>(null);
+  const [isCheckingAdmin, setIsCheckingAdmin] = useState(true);
 
   // Dynamic hero slides & posts & case studies & stats & breaking news
   const [heroSlides, setHeroSlides] = useState<HeroSlide[]>([]);
@@ -94,25 +97,30 @@ export default function App() {
   const [auditDataForForm, setAuditDataForForm] = useState<any>(null);
 
   useEffect(() => {
-    // Check initial auth session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        setAdminUser(session.user);
-      } else {
-        const saved = localStorage.getItem('lsd_admin_session');
-        if (saved) {
-          try {
-            setAdminUser(JSON.parse(saved));
-          } catch {
-            localStorage.removeItem('lsd_admin_session');
-          }
-        }
+    // Dọn phiên "giả" kiểu cũ (không mang JWT nên không ghi được DB)
+    localStorage.removeItem('lsd_admin_session');
+
+    // Khôi phục phiên đăng nhập & xác nhận quyền admin từ database
+    const syncAdminSession = async (sessionUser: any | null) => {
+      if (!sessionUser) {
+        setAdminUser(null);
+        setIsCheckingAdmin(false);
+        return;
       }
+      const ok = await checkIsAdminUser();
+      setAdminUser(ok ? sessionUser : null);
+      setIsCheckingAdmin(false);
+    };
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      syncAdminSession(session?.user ?? null);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setAdminUser(session.user);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setAdminUser(null);
+      } else if (event === 'TOKEN_REFRESHED' && session?.user) {
+        setAdminUser((prev: any) => (prev ? session.user : prev));
       }
     });
 
@@ -225,7 +233,6 @@ export default function App() {
 
   const handleAdminLogout = async () => {
     await supabase.auth.signOut();
-    localStorage.removeItem('lsd_admin_session');
     setAdminUser(null);
     closeAdminView();
   };
@@ -505,23 +512,27 @@ export default function App() {
   };
 
   if (isAdminView) {
-    if (!adminUser) {
-      return (
-        <AdminLogin
-          onLoginSuccess={(user) => setAdminUser(user)}
-          onBackToHome={closeAdminView}
-        />
-      );
-    }
+    const adminFallback = (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-xs font-mono uppercase tracking-widest text-slate-500">
+        Đang tải trang quản trị...
+      </div>
+    );
+    if (isCheckingAdmin) return adminFallback;
     return (
-      <AdminDashboard
-        user={adminUser}
-        onLogout={handleAdminLogout}
-        onBackToHome={closeAdminView}
-        onHeroSlidesUpdated={(newSlides) => setHeroSlides(newSlides)}
-        onStatsUpdated={(newStats) => setStats(newStats)}
-        onBreakingNewsUpdated={(newBreakingNews) => setBreakingNews(newBreakingNews)}
-      />
+      <Suspense fallback={adminFallback}>
+        {!adminUser ? (
+          <AdminLogin onLoginSuccess={(user) => setAdminUser(user)} onBackToHome={closeAdminView} />
+        ) : (
+          <AdminDashboard
+            user={adminUser}
+            onLogout={handleAdminLogout}
+            onBackToHome={closeAdminView}
+            onHeroSlidesUpdated={(newSlides) => setHeroSlides(newSlides)}
+            onStatsUpdated={(newStats) => setStats(newStats)}
+            onBreakingNewsUpdated={(newBreakingNews) => setBreakingNews(newBreakingNews)}
+          />
+        )}
+      </Suspense>
     );
   }
 
@@ -618,7 +629,7 @@ export default function App() {
 
           {/* 11. Security Library & PCCC Handbooks */}
           <ScrollReveal direction="up" duration={750}>
-            <SecurityLibrarySection onSelectArticle={handleSelectArticle} />
+            <SecurityLibrarySection onSelectArticle={handleSelectArticle} posts={posts} />
           </ScrollReveal>
 
           {/* 11.5. Common Security FAQ Section */}
@@ -702,6 +713,7 @@ export default function App() {
         isOpen={isSearchModalOpen}
         onClose={() => setIsSearchModalOpen(false)}
         onSelectService={handleSelectServiceById}
+        articles={researchFromPosts(posts)}
       />
 
       {/* Recruitment Modal */}

@@ -232,3 +232,47 @@ export interface RecruitmentApplication {
   status?: 'new' | 'contacted' | 'interview_scheduled' | 'hired' | 'rejected';
   created_at?: string;
 }
+
+export type PostType = 'news' | 'research';
+export type PostSource = 'admin' | 'bot' | 'seed';
+
+export interface PostSection {
+  heading: string;
+  body: string;
+}
+
+/** Bản ghi bảng public.posts (tin tức & sự kiện + thư viện nghiên cứu). */
+export interface Post {
+  id?: string | number;
+  title: string;
+  slug: string;
+  content: string;
+  excerpt?: string | null;
+  cover_image?: string | null;
+  category?: string | null;
+  post_type?: PostType;
+  sections?: PostSection[];
+  read_time?: string | null;
+  tags?: string[];
+  is_featured?: boolean;
+  published?: boolean;
+  published_at?: string | null;
+  /** Hẹn giờ đăng: bài nháp (published = false) sẽ tự xuất bản khi tới thời điểm này */
+  scheduled_at?: string | null;
+  author?: string | null;
+  source?: PostSource;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Một lần chạy lịch đăng bài (bảng publish_log). */
+export interface PublishLogEntry {
+  id: number;
+  trigger: 'cron' | 'manual' | 'cli';
+  published: number;
+  post_ids: number[];
+  titles: string[];
+  created_at: string;
+}
