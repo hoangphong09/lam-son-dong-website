@@ -126,6 +126,11 @@ export function isTableMissingError(error: any): boolean {
   );
 }
 
+/** Lỗi do database chưa chạy schema mới (thiếu cột) — dùng để thử lại bằng truy vấn kiểu cũ. */
+function isMissingColumnError(error: any): boolean {
+  return !!error && (error.code === '42703' || error.code === 'PGRST204' || /column .* does not exist/i.test(error.message || ''));
+}
+
 /** id số (bigserial) hay id chuỗi (hero_slides / case_studies) */
 function idFilter(id: string | number): string | number {
   return typeof id === 'number' || /^\d+$/.test(String(id)) ? Number(id) : String(id);
@@ -201,11 +206,15 @@ function normalizePost(row: any): Post {
  */
 export async function getPosts(): Promise<{ data: Post[]; error: string | null; fromFallback?: boolean }> {
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('posts')
       .select('*')
       .order('published_at', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false });
+    if (isMissingColumnError(error)) {
+      // Database chưa chạy supabase/schema.sql mới
+      ({ data, error } = await supabase.from('posts').select('*').order('created_at', { ascending: false }));
+    }
     if (!error && data) {
       const posts = data.map(normalizePost);
       writeCache(CACHE_KEYS.posts, posts);
@@ -282,9 +291,10 @@ function rowToHeroSlide(row: any): HeroSlide {
     tag: row.tag ?? '',
     title: row.title,
     description: row.description ?? '',
-    imageUrl: row.image_url,
-    ctaText: row.cta_text ?? '',
-    secondaryCtaText: row.secondary_cta_text ?? undefined,
+    // tên cột cũ (imageurl, ctatext...) vẫn được đọc nếu database chưa chạy schema mới
+    imageUrl: row.image_url ?? row.imageurl ?? row.imageUrl,
+    ctaText: row.cta_text ?? row.ctatext ?? row.ctaText ?? '',
+    secondaryCtaText: row.secondary_cta_text ?? row.secondaryctatext ?? row.secondaryCtaText ?? undefined,
     category: row.category ?? '',
     duration: row.duration ?? 5000,
   };
@@ -307,11 +317,14 @@ function heroSlideToRow(slide: HeroSlide, index: number) {
 
 export async function getHeroSlides(): Promise<HeroSlide[]> {
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('hero_slides')
       .select('*')
       .order('display_order', { ascending: true })
       .order('id', { ascending: true });
+    if (isMissingColumnError(error)) {
+      ({ data, error } = await supabase.from('hero_slides').select('*').order('id', { ascending: true }));
+    }
     if (!error && data && data.length > 0) {
       const slides = data.map(rowToHeroSlide);
       writeCache(CACHE_KEYS.hero, slides);
@@ -349,14 +362,14 @@ function rowToCaseStudy(row: any): CaseStudy {
     title: row.title,
     client: row.client,
     sector: row.sector,
-    imageUrl: row.image_url,
+    imageUrl: row.image_url ?? row.imageurl ?? row.imageUrl,
     challenge: row.challenge,
     solution: row.solution,
     result: row.result,
-    readTime: row.read_time ?? '5 phút đọc',
+    readTime: row.read_time ?? row.readtime ?? row.readTime ?? '5 phút đọc',
     summary: row.summary ?? undefined,
     period: row.period ?? undefined,
-    guardCount: row.guard_count ?? undefined,
+    guardCount: row.guard_count ?? row.guardcount ?? row.guardCount ?? undefined,
   };
 }
 
@@ -379,11 +392,14 @@ function caseStudyToRow(cs: CaseStudy) {
 
 export async function getCaseStudies(): Promise<CaseStudy[]> {
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('case_studies')
       .select('*')
       .order('display_order', { ascending: true })
       .order('created_at', { ascending: false });
+    if (isMissingColumnError(error)) {
+      ({ data, error } = await supabase.from('case_studies').select('*').order('created_at', { ascending: false }));
+    }
     if (!error && data) {
       const list = data.length > 0 ? data.map(rowToCaseStudy) : DEFAULT_CASE_STUDIES;
       writeCache(CACHE_KEYS.caseStudies, list);
